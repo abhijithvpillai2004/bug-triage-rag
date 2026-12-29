@@ -9,9 +9,9 @@ Evaluated quantitatively against **real closed GitHub issues and their linked fi
 - [x] **Day 2:** Fixed-size vs. AST-aware code chunkers (`src/chunking.py`) + unit tests
 - [x] **Day 3:** Local indexing with `BAAI/bge-small-en-v1.5`, `FAISS`, and `BM25` (`src/indexing.py`)
 - [x] **Day 4:** Hybrid retrieval (Reciprocal Rank Fusion) + Cross-Encoder reranking (`src/retrieval.py`)
-- [ ] **Day 5:** LLM triage generator (Gemini/Groq free tier) with strict JSON schema + disk cache
+- [x] **Day 5:** LLM triage generator (Groq `openai/gpt-oss-120b` default + optional Gemini) with strict JSON schema + disk cache (`src/triage.py`)
 - [x] **Day 6:** Automated retrieval evaluation (`Recall@5`, `Hit@1`, `Hit@5`, `MRR`) (`src/eval_retrieval.py`)
-- [ ] **Day 7:** Programmatic code-citation & groundedness audit
+- [x] **Day 7:** Programmatic code-citation & groundedness audit (`src/eval_triage.py`)
 - [ ] **Day 8:** FastAPI backend (`/triage`, `/eval-summary`, `/health`)
 - [ ] **Day 9:** Streamlit demo UI
 - [ ] **Day 10:** Final results table, failure analysis, and demo GIF
@@ -53,3 +53,15 @@ pytest
 | AST + Hybrid + Cross-Encoder Rerank | 51.7% | 83.3% | 72.2% | 0.647 | 3645.2 |
 
 *Key finding:* AST-aware chunking improved top-1 file localization (**+6.6 pts `Hit@1`**, **0.698 → 0.727 `MRR`**) at **1.4 ms**, while a general-purpose web-search reranker (`ms-marco-MiniLM-L-6-v2`) degraded code retrieval (**-11.6 pts `Hit@1`**) and added ~3.6s latency — demonstrating why domain-matched evaluation matters before adding complexity.
+
+## End-to-End GenAI & Citation Groundedness Results (15 Real Issues, Groq `openai/gpt-oss-120b`)
+
+| Pipeline | `Hit@1` | `Hit@3` | `Recall@3` | Real File % | Verified Quote % | Line-Match % (±5) | Avg Tokens | Avg Latency (ms) |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Zero-shot LLM (No RAG) | 73.3% | 80.0% | 71.1% | 91.1% | 0.0% | 0.0% | 1,286 | 1,766 |
+| **AST-RAG (`ast_dense`, top-5)** | **86.7%** | **86.7%** | **71.1%** | **100.0%** | **86.7%** | **60.0%** | 3,421 | 11,233 |
+
+*Notes:*
+- **Real File %:** Zero-shot hallucinated non-existent Flask paths (`8.9%` invalid); AST-RAG reached **100.0%** real repository files.
+- **Verified Quote %:** Zero-shot emitted `0` verbatim citations (unable to inspect actual source); AST-RAG produced verbatim-verified code quotes averaging **86.7%** across all 15 issues (with **60.0%** matching within ±5 lines).
+- **Trade-off:** Grounding adds ~2.7× total tokens and higher latency (Groq free-tier TPM throttling contributed to multi-second waits on consecutive reasoning calls). All responses are cached in `data/llm_cache.json`.

@@ -11,9 +11,9 @@ pytest>=8.0.0
 # rank-bm25>=0.2.2
 # numpy>=1.26.0
 
-# LLM API (Day 5 — install the one you use)
+# LLM API (Day 5 — Groq default; Gemini optional)
+groq>=0.9.0
 # google-genai>=1.0.0
-# groq>=0.9.0
 
 # Backend & UI (Day 8 - Day 9)
 # fastapi>=0.111.0
