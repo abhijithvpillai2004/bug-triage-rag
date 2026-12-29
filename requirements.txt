@@ -1,0 +1,22 @@
+# Core (Day 1 - Day 2)
+requests>=2.31.0
+python-dotenv>=1.0.1
+pydantic>=2.7.0
+tqdm>=4.66.0
+pytest>=8.0.0
+
+# Indexing & Retrieval (Day 3 - Day 4 — install when ready to keep Day 1 fast)
+# sentence-transformers>=3.0.0
+# faiss-cpu>=1.8.0
+# rank-bm25>=0.2.2
+# numpy>=1.26.0
+
+# LLM API (Day 5 — install the one you use)
+# google-genai>=1.0.0
+# groq>=0.9.0
+
+# Backend & UI (Day 8 - Day 9)
+# fastapi>=0.111.0
+# uvicorn>=0.30.0
+# streamlit>=1.35.0
+# pandas>=2.2.0
