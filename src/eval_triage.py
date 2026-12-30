@@ -170,8 +170,9 @@ def evaluate_triage(
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
                 print(f"  [SKIP] #{issue['issue_number']} failed after retries: {err_msg}")
-                if "requests per day" in err_msg.lower() or "rpd" in err_msg.lower():
-                    print("  [STOP] Daily provider request limit (RPD) reached — stopping loop early (progress cached).")
+                lower_err = err_msg.lower()
+                if any(k in lower_err for k in ("requests per day", "rpd", "tokens per day", "tpd")):
+                    print("  [STOP] Daily provider limit (RPD/TPD) reached — stopping loop early (progress cached).")
                     break
                 continue
 
