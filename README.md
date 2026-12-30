@@ -97,17 +97,17 @@ streamlit run app/streamlit_app.py
 | Zero-shot LLM (No RAG) | 45 | **77.8%** [63.7–87.5] | **86.7%** | **76.3%** | 91.5% | 0.0% | 0.0% | 1,202 | 3,469 |
 | **AST-RAG (`ast_dense`, top-5)** | 45 | 75.6% [61.3–85.8] | 77.8% | 64.4% | **100.0%** | **92.2%** | **74.8%** | 3,246 | 14,280 |
 
-### `tox-dev/tox` (AST-Hybrid-RAG — *10/30 RAG cached so far; 20 remaining after Groq 100 RPD reset*)
+### `tox-dev/tox` (AST-Hybrid-RAG — *12/30 RAG cached so far; rolling 24h Groq 100 RPD cap hit*)
 
 | Pipeline | `n` | `Hit@1` (95% CI) | `Hit@3` | `Recall@3` | Real File % | Verified Quote % | Line-Match % (±5) | Avg Tokens | Avg Latency (ms) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Zero-shot LLM (No RAG) | 30 | 83.3% [66.4–92.7] | 90.0% | 76.7% | 86.7% | 0.0% | 0.0% | 1,678 | 6,234 |
-| AST-RAG (`ast_hybrid`, top-5) | 10 | 80.0% [49.0–94.3] | 80.0% | 66.7% | **100.0%** | **90.0%** | **83.3%** | 3,650 | 17,843 |
+| AST-RAG (`ast_hybrid`, top-5) | 12 | 83.3% [55.2–95.3] | 83.3% | 72.2% | **100.0%** | **91.7%** | **86.1%** | 3,595 | 15,354 |
 
 *Critical scientific & data-audit findings:*
 - **Why sample size matters:** At `n = 15` on `flask`, AST-RAG appeared to beat Zero-shot (`86.7%` vs `73.3%`). Expanding to **`n = 45`** showed overlapping 95% CIs (`[63.7–87.5]` vs `[61.3–85.8]`) — proving `n = 15` was small-sample noise on a small memorized repo.
 - **Filename-leakage audit in real GitHub issues:** Checking whether the ground-truth filename appeared directly in `issue_title + issue_body` revealed **14/60 (`23.3%`)** on `pallets/flask` vs. **53/60 (`88.3%`)** on `tox-dev/tox`! Many recent `tox` issues paste exact tracebacks/paths right in the report, letting Zero-shot copy the filename without reading code — yet Zero-shot *still* hallucinated **13.3%** non-existent file paths (`86.7% Real File %`) vs. **8.5%** on Flask, and produced **0%** verifiable code citations.
-- **Where RAG wins unambiguously on both repos:** **100.0% real repo files** (zero hallucinated paths), **90.0–92.2% verbatim-verified code quotes**, and **74.8–83.3% exact ±5 line matches** — versus **0%** for Zero-shot.
+- **Where RAG wins unambiguously on both repos:** **100.0% real repo files** (zero hallucinated paths), **91.7–92.2% verbatim-verified code quotes**, and **74.8–86.1% exact ±5 line matches** — versus **0%** for Zero-shot.
 - **Trade-off:** Grounding adds ~2.2–2.7× total tokens and higher latency (Groq free-tier TPM throttling contributed to multi-second waits on consecutive reasoning calls). All responses are cached in `data/llm_cache.json`.
 
 ## Failure-Case Analysis & Limitations
