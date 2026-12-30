@@ -1,5 +1,6 @@
 """Central configuration for paths, target repository, and model settings."""
 
+from dataclasses import dataclass
 from pathlib import Path
 import os
 from dotenv import load_dotenv
@@ -16,19 +17,76 @@ os.environ.setdefault("HF_HOME", str(CACHE_DIR / "huggingface"))
 os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", str(CACHE_DIR / "sentence_transformers"))
 os.environ.setdefault("TORCH_HOME", str(CACHE_DIR / "torch"))
 
-# Target open-source repository to index & evaluate against
+# Target open-source repository to index & evaluate against (default: pallets/flask)
 TARGET_REPO = os.getenv("TARGET_REPO", "pallets/flask")
 REPO_NAME = TARGET_REPO.split("/")[-1]
 REPO_CLONE_DIR = DATA_DIR / "repos" / REPO_NAME
 # Source subdirectory inside the target repo (adjust if you change TARGET_REPO)
 DEFAULT_SOURCE_SUBDIR = "src"
 
-# Generated datasets and artifacts
+# Generated datasets and artifacts (default Flask paths preserved for backward compatibility)
 EVAL_DATASET_PATH = DATA_DIR / "eval_issues.json"
 CHUNKS_FIXED_PATH = DATA_DIR / "chunks_fixed.jsonl"
 CHUNKS_AST_PATH = DATA_DIR / "chunks_ast.jsonl"
 INDEX_DIR = DATA_DIR / "indexes"
 LLM_CACHE_PATH = DATA_DIR / "llm_cache.json"
+
+
+@dataclass(frozen=True)
+class RepoPaths:
+    repo_slug: str
+    repo_name: str
+    repo_dir: Path
+    data_dir: Path
+    eval_path: Path
+    chunks_fixed_path: Path
+    chunks_ast_path: Path
+    index_dir: Path
+    retrieval_eval_path: Path
+    triage_eval_path: Path
+
+
+def get_repo_paths(repo_slug: str = TARGET_REPO) -> RepoPaths:
+    """Resolve data/index/eval paths for any GitHub repo slug (keeps legacy paths for flask)."""
+    name = repo_slug.split("/")[-1]
+    repo_dir = DATA_DIR / "repos" / name
+    if name == "flask":
+        return RepoPaths(
+            repo_slug=repo_slug,
+            repo_name=name,
+            repo_dir=repo_dir,
+            data_dir=DATA_DIR,
+            eval_path=EVAL_DATASET_PATH,
+            chunks_fixed_path=CHUNKS_FIXED_PATH,
+            chunks_ast_path=CHUNKS_AST_PATH,
+            index_dir=INDEX_DIR,
+            retrieval_eval_path=DATA_DIR / "retrieval_eval.json",
+            triage_eval_path=DATA_DIR / "triage_eval.json",
+        )
+    proj_dir = DATA_DIR / "projects" / name
+    return RepoPaths(
+        repo_slug=repo_slug,
+        repo_name=name,
+        repo_dir=repo_dir,
+        data_dir=proj_dir,
+        eval_path=proj_dir / "eval_issues.json",
+        chunks_fixed_path=proj_dir / "chunks_fixed.jsonl",
+        chunks_ast_path=proj_dir / "chunks_ast.jsonl",
+        index_dir=proj_dir / "indexes",
+        retrieval_eval_path=proj_dir / "retrieval_eval.json",
+        triage_eval_path=proj_dir / "triage_eval.json",
+    )
+
+
+def list_configured_repos() -> list[str]:
+    """Return all repo slugs that have a cloned repository + eval dataset on disk."""
+    candidates = ["pallets/flask", "tox-dev/tox"]
+    found: list[str] = []
+    for slug in candidates:
+        p = get_repo_paths(slug)
+        if p.repo_dir.exists() and p.index_dir.exists():
+            found.append(slug)
+    return found or [TARGET_REPO]
 
 # Retrieval & embedding defaults (free local CPU models)
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")

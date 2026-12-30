@@ -68,3 +68,16 @@ def test_filter_empty_string_citations() -> None:
     parsed["citations"] = [c for c in parsed["citations"] if isinstance(c, dict)]
     report = TriageReport.model_validate(parsed)
     assert len(report.citations) == 1
+
+
+def test_wilson_ci_95_and_repo_paths() -> None:
+    from src.config import get_repo_paths
+    from src.eval_triage import wilson_ci_95
+
+    lo, hi = wilson_ci_95(34, 45)
+    assert 60.0 < lo < 75.6 < hi < 88.0
+
+    flask_p = get_repo_paths("pallets/flask")
+    tox_p = get_repo_paths("tox-dev/tox")
+    assert flask_p.eval_path.name == "eval_issues.json"
+    assert "projects" in str(tox_p.eval_path)

@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.config import DATA_DIR, EVAL_DATASET_PATH, INDEX_DIR
+from src.config import DATA_DIR, EVAL_DATASET_PATH, INDEX_DIR, TARGET_REPO, get_repo_paths
 from src.retrieval import CodeRetriever, rank_unique_files
 
 MODES = [
@@ -147,16 +147,18 @@ def evaluate_all(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate retrieval strategies on real GitHub bug issues.")
-    parser.add_argument("--eval-path", type=Path, default=EVAL_DATASET_PATH)
-    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
-    parser.add_argument("--out-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--repo", default=TARGET_REPO, help="GitHub repo slug (e.g. pallets/flask, tox-dev/tox)")
+    parser.add_argument("--eval-path", type=Path, default=None)
+    parser.add_argument("--index-dir", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--top-k-chunks", type=int, default=25)
     parser.add_argument("--candidate-k", type=int, default=30)
     args = parser.parse_args()
+    paths = get_repo_paths(args.repo)
     evaluate_all(
-        eval_path=args.eval_path,
-        index_root=args.index_dir,
-        out_dir=args.out_dir,
+        eval_path=args.eval_path or paths.eval_path,
+        index_root=args.index_dir or paths.index_dir,
+        out_dir=args.out_dir or paths.data_dir,
         top_k_chunks=args.top_k_chunks,
         candidate_k=args.candidate_k,
     )

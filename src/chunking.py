@@ -23,6 +23,8 @@ from src.config import (
     CHUNKS_FIXED_PATH,
     DEFAULT_SOURCE_SUBDIR,
     REPO_CLONE_DIR,
+    TARGET_REPO,
+    get_repo_paths,
 )
 
 
@@ -271,13 +273,20 @@ def build_chunks(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build fixed-size and AST-aware code chunks.")
-    parser.add_argument("--repo-dir", type=Path, default=REPO_CLONE_DIR, help="Path to local cloned repo")
+    parser.add_argument("--repo", default=TARGET_REPO, help="GitHub repo slug (e.g. pallets/flask, tox-dev/tox)")
+    parser.add_argument("--repo-dir", type=Path, default=None, help="Path to local cloned repo")
     parser.add_argument("--subdir", default=DEFAULT_SOURCE_SUBDIR, help="Subdirectory to scan (e.g. src)")
-    parser.add_argument("--out-fixed", type=Path, default=CHUNKS_FIXED_PATH)
-    parser.add_argument("--out-ast", type=Path, default=CHUNKS_AST_PATH)
+    parser.add_argument("--out-fixed", type=Path, default=None)
+    parser.add_argument("--out-ast", type=Path, default=None)
     args = parser.parse_args()
 
-    build_chunks(args.repo_dir, args.subdir, args.out_fixed, args.out_ast)
+    paths = get_repo_paths(args.repo)
+    build_chunks(
+        args.repo_dir or paths.repo_dir,
+        args.subdir,
+        args.out_fixed or paths.chunks_fixed_path,
+        args.out_ast or paths.chunks_ast_path,
+    )
 
 
 if __name__ == "__main__":

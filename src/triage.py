@@ -98,17 +98,19 @@ def _cache_key(
     use_rag: bool,
     query: str,
     chunk_ids: list[str],
+    repo_slug: str = "pallets/flask",
 ) -> str:
-    payload = json.dumps(
-        {
-            "provider": provider,
-            "model": model,
-            "use_rag": use_rag,
-            "query": query.strip(),
-            "chunk_ids": chunk_ids,
-        },
-        sort_keys=True,
-    )
+    payload_dict: dict[str, Any] = {
+        "provider": provider,
+        "model": model,
+        "use_rag": use_rag,
+        "query": query.strip(),
+        "chunk_ids": chunk_ids,
+    }
+    # Preserve existing Flask cache hashes while scoping other repos separately
+    if repo_slug != "pallets/flask":
+        payload_dict["repo"] = repo_slug
+    payload = json.dumps(payload_dict, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
@@ -139,19 +141,25 @@ def format_chunks_for_prompt(chunks: list[RetrievedChunk], max_chars_per_chunk: 
     return "\n\n".join(blocks)
 
 
-def build_user_prompt(query: str, chunks: list[RetrievedChunk] | None, use_rag: bool) -> str:
+def build_user_prompt(
+    query: str,
+    chunks: list[RetrievedChunk] | None,
+    use_rag: bool,
+    repo_slug: str = "pallets/flask",
+) -> str:
     trimmed_query = query.strip()[:2500]
+    repo_name = repo_slug.split("/")[-1]
     if not use_rag or not chunks:
         return (
             f"Bug Report:\n{trimmed_query}\n\n"
-            "No repository source snippets were provided. Based only on your general knowledge of "
-            "the `pallets/flask` codebase, predict up to 3 likely affected file paths under `src/flask/`, "
+            f"No repository source snippets were provided. Based only on your general knowledge of "
+            f"the `{repo_slug}` codebase, predict up to 3 likely affected file paths under `src/{repo_name}/`, "
             "give a hypothesis, and provide any citations you believe are relevant."
         )
     context = format_chunks_for_prompt(chunks)
     return (
         f"Bug Report:\n{trimmed_query}\n\n"
-        f"Retrieved Code Context (from `pallets/flask`):\n{context}\n\n"
+        f"Retrieved Code Context (from `{repo_slug}`):\n{context}\n\n"
         "Analyze the bug report against ONLY the retrieved snippets above and return the JSON triage report."
     )
 
@@ -260,12 +268,13 @@ def generate_triage(
     model: str | None = None,
     cache_path: Path = LLM_CACHE_PATH,
     use_cache: bool = True,
+    repo_slug: str = "pallets/flask",
 ) -> dict[str, Any]:
     """Generate a structured bug triage report with disk caching and token/latency metadata."""
     prov, mod = resolve_provider_and_model(provider, model)
     chunk_list = chunks or []
     chunk_ids = [c.chunk_id for c in chunk_list] if use_rag else []
-    key = _cache_key(prov, mod, use_rag, query, chunk_ids)
+    key = _cache_key(prov, mod, use_rag, query, chunk_ids, repo_slug=repo_slug)
 
     cache = _load_cache(cache_path) if use_cache else {}
     if use_cache and key in cache:
@@ -273,7 +282,7 @@ def generate_triage(
         cached["cached"] = True
         return cached
 
-    user_prompt = build_user_prompt(query, chunk_list, use_rag=use_rag)
+    user_prompt = build_user_prompt(query, chunk_list, use_rag=use_rag, repo_slug=repo_slug)
     t0 = time.perf_counter()
     if prov == "groq":
         raw_text, token_info = _call_groq(user_prompt, mod)

@@ -15,15 +15,28 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import re
 import statistics
 import time
 from pathlib import Path
 from typing import Any
 
-from src.config import DATA_DIR, EVAL_DATASET_PATH, REPO_CLONE_DIR
+from src.config import DATA_DIR, EVAL_DATASET_PATH, REPO_CLONE_DIR, TARGET_REPO, get_repo_paths
 from src.retrieval import CodeRetriever
 from src.triage import generate_triage
+
+
+def wilson_ci_95(successes: int, n: int) -> tuple[float, float]:
+    """95% Wilson score confidence interval (returned in percent 0-100)."""
+    if n <= 0:
+        return (0.0, 0.0)
+    z = 1.95996
+    p = successes / n
+    denom = 1 + (z * z) / n
+    center = (p + (z * z) / (2 * n)) / denom
+    half = (z * math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / denom
+    return (round(max(0.0, center - half) * 100, 1), round(min(1.0, center + half) * 100, 1))
 
 
 def _normalize_ws(text: str) -> str:
@@ -114,12 +127,20 @@ def evaluate_triage(
     sleep_seconds: float = 1.5,
     provider: str | None = None,
     model: str | None = None,
-    eval_path: Path = EVAL_DATASET_PATH,
-    repo_root: Path = REPO_CLONE_DIR,
-    out_dir: Path = DATA_DIR,
+    repo_slug: str = TARGET_REPO,
+    eval_path: Path | None = None,
+    repo_root: Path | None = None,
+    index_root: Path | None = None,
+    out_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
+    paths = get_repo_paths(repo_slug)
+    eval_path = eval_path or paths.eval_path
+    repo_root = repo_root or paths.repo_dir
+    index_root = index_root or paths.index_dir
+    out_dir = out_dir or paths.data_dir
+
     issues = json.loads(eval_path.read_text(encoding="utf-8"))[:limit]
-    retriever = CodeRetriever()
+    retriever = CodeRetriever(index_root=index_root)
 
     configs = [
         ("zero_shot_llm", "Zero-shot LLM (No RAG)", False),
@@ -130,20 +151,30 @@ def evaluate_triage(
     details_out: dict[str, list[dict[str, Any]]] = {}
 
     for key, label, use_rag in configs:
-        print(f"\n=== Evaluating: {label} on {len(issues)} real issues ===")
+        print(f"\n=== [{repo_slug}] Evaluating: {label} on {len(issues)} real issues ===")
         rows: list[dict[str, Any]] = []
 
         for idx, issue in enumerate(issues, start=1):
             query = f"{issue['issue_title']}\n\n{issue['issue_body']}"
             chunks = retriever.retrieve(query=query, mode=retrieval_mode, top_k=top_k) if use_rag else []
 
-            res = generate_triage(
-                query=query,
-                chunks=chunks,
-                use_rag=use_rag,
-                provider=provider,
-                model=model,
-            )
+            try:
+                res = generate_triage(
+                    query=query,
+                    chunks=chunks,
+                    use_rag=use_rag,
+                    provider=provider,
+                    model=model,
+                    repo_slug=repo_slug,
+                )
+            except Exception as exc:  # noqa: BLE001
+                err_msg = str(exc)
+                print(f"  [SKIP] #{issue['issue_number']} failed after retries: {err_msg}")
+                if "requests per day" in err_msg.lower() or "rpd" in err_msg.lower():
+                    print("  [STOP] Daily provider request limit (RPD) reached — stopping loop early (progress cached).")
+                    break
+                continue
+
             report = res["report"]
             pred_metrics = score_prediction(report.get("suspected_files", []), issue["ground_truth_files"])
             cite_metrics = verify_citations(report, repo_root=repo_root)
@@ -173,14 +204,20 @@ def evaluate_triage(
 
         details_out[key] = rows
         with_cits = [r for r in rows if r["n_citations"] > 0]
+        n_rows = len(rows)
+        hit1_ok = sum(1 for r in rows if r["hit1"] == 1.0)
+        hit1_ci = wilson_ci_95(hit1_ok, n_rows)
         summary = {
+            "repo": repo_slug,
             "config": key,
             "label": label,
-            "n_issues": len(rows),
-            "hit1": round(statistics.mean(r["hit1"] for r in rows) * 100, 1),
-            "hit3": round(statistics.mean(r["hit3"] for r in rows) * 100, 1),
-            "recall3": round(statistics.mean(r["recall3"] for r in rows) * 100, 1),
-            "file_exists_pct": round(statistics.mean(r["suspected_exist_rate"] for r in rows) * 100, 1),
+            "n_issues": n_rows,
+            "hit1": round((hit1_ok / n_rows) * 100, 1) if n_rows else 0.0,
+            "hit1_ci95_low": hit1_ci[0],
+            "hit1_ci95_high": hit1_ci[1],
+            "hit3": round(statistics.mean(r["hit3"] for r in rows) * 100, 1) if n_rows else 0.0,
+            "recall3": round(statistics.mean(r["recall3"] for r in rows) * 100, 1) if n_rows else 0.0,
+            "file_exists_pct": round(statistics.mean(r["suspected_exist_rate"] for r in rows) * 100, 1) if n_rows else 0.0,
             "quote_grounded_pct": round(
                 (statistics.mean(r["quote_grounded_rate"] for r in with_cits) * 100) if with_cits else 0.0,
                 1,
@@ -189,8 +226,8 @@ def evaluate_triage(
                 (statistics.mean(r["line_grounded_rate"] for r in with_cits) * 100) if with_cits else 0.0,
                 1,
             ),
-            "avg_tokens": round(statistics.mean(r["total_tokens"] for r in rows)),
-            "avg_latency_ms": round(statistics.mean(r["latency_ms"] for r in rows)),
+            "avg_tokens": round(statistics.mean(r["total_tokens"] for r in rows)) if n_rows else 0,
+            "avg_latency_ms": round(statistics.mean(r["latency_ms"] for r in rows)) if n_rows else 0,
         }
         summary_rows.append(summary)
 
@@ -204,12 +241,13 @@ def evaluate_triage(
         writer.writeheader()
         writer.writerows(summary_rows)
 
-    print("\nMarkdown Table (ready for README.md):\n")
-    print("| Pipeline | `Hit@1` | `Hit@3` | `Recall@3` | Real File % | Verified Quote % | Line-Match % | Avg Tokens | Avg Latency (ms) |")
-    print("| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    print(f"\nMarkdown Table for {repo_slug} (ready for README.md):\n")
+    print("| Pipeline | n | `Hit@1` (95% CI) | `Hit@3` | `Recall@3` | Real File % | Verified Quote % | Line-Match % | Avg Tokens | Avg Latency (ms) |")
+    print("| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for s in summary_rows:
         print(
-            f"| {s['label']} | {s['hit1']:.1f}% | {s['hit3']:.1f}% | {s['recall3']:.1f}% | "
+            f"| {s['label']} | {s['n_issues']} | {s['hit1']:.1f}% [{s['hit1_ci95_low']:.1f}–{s['hit1_ci95_high']:.1f}] | "
+            f"{s['hit3']:.1f}% | {s['recall3']:.1f}% | "
             f"{s['file_exists_pct']:.1f}% | {s['quote_grounded_pct']:.1f}% | {s['line_grounded_pct']:.1f}% | "
             f"{s['avg_tokens']} | {s['avg_latency_ms']} |"
         )
@@ -219,6 +257,7 @@ def evaluate_triage(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate Zero-shot LLM vs. AST-RAG triage & citation groundedness.")
+    parser.add_argument("--repo", default=TARGET_REPO, help="GitHub repo slug (e.g. pallets/flask, tox-dev/tox)")
     parser.add_argument("--limit", type=int, default=20, help="Number of issues to evaluate (default: 20)")
     parser.add_argument("--mode", default="ast_dense", help="Retrieval mode (default: ast_dense)")
     parser.add_argument("--top-k", type=int, default=5, help="Top-K chunks passed to LLM")
@@ -234,6 +273,7 @@ def main() -> None:
         sleep_seconds=args.sleep,
         provider=args.provider,
         model=args.model,
+        repo_slug=args.repo,
     )
 
 

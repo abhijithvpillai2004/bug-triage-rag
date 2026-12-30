@@ -23,6 +23,8 @@ from src.config import (
     CHUNKS_FIXED_PATH,
     EMBEDDING_MODEL,
     INDEX_DIR,
+    TARGET_REPO,
+    get_repo_paths,
 )
 
 # Code-aware tokenizer: splits camelCase, snake_case, dots, slashes, and punctuation
@@ -113,21 +115,31 @@ def build_index_for_strategy(
     return meta
 
 
-def build_all_indexes(index_root: Path = INDEX_DIR) -> None:
+def build_all_indexes(
+    index_root: Path = INDEX_DIR,
+    chunks_fixed_path: Path = CHUNKS_FIXED_PATH,
+    chunks_ast_path: Path = CHUNKS_AST_PATH,
+) -> None:
     from sentence_transformers import SentenceTransformer
 
     print(f"Loading embedding model: {EMBEDDING_MODEL}")
     embedder = SentenceTransformer(EMBEDDING_MODEL)
 
-    build_index_for_strategy("fixed", CHUNKS_FIXED_PATH, embedder, index_root=index_root)
-    build_index_for_strategy("ast", CHUNKS_AST_PATH, embedder, index_root=index_root)
+    build_index_for_strategy("fixed", chunks_fixed_path, embedder, index_root=index_root)
+    build_index_for_strategy("ast", chunks_ast_path, embedder, index_root=index_root)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build FAISS + BM25 indexes for fixed and AST chunks.")
-    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
+    parser.add_argument("--repo", default=TARGET_REPO, help="GitHub repo slug (e.g. pallets/flask, tox-dev/tox)")
+    parser.add_argument("--index-dir", type=Path, default=None)
     args = parser.parse_args()
-    build_all_indexes(args.index_dir)
+    paths = get_repo_paths(args.repo)
+    build_all_indexes(
+        index_root=args.index_dir or paths.index_dir,
+        chunks_fixed_path=paths.chunks_fixed_path,
+        chunks_ast_path=paths.chunks_ast_path,
+    )
 
 
 if __name__ == "__main__":

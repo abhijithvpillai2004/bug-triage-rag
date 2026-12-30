@@ -26,6 +26,7 @@ from src.config import (
     GITHUB_TOKEN,
     REPO_CLONE_DIR,
     TARGET_REPO,
+    get_repo_paths,
 )
 
 LINKED_ISSUE_RE = re.compile(
@@ -261,21 +262,24 @@ def main() -> None:
     parser.add_argument("--max-pages", type=int, default=10, help="Max PR pages (100 PRs/page) to scan")
     parser.add_argument("--min-files", type=int, default=1, help="Min modified source .py files")
     parser.add_argument("--max-files", type=int, default=3, help="Max modified source .py files")
-    parser.add_argument("--output", type=Path, default=EVAL_DATASET_PATH, help="Output JSON path")
+    parser.add_argument("--output", type=Path, default=None, help="Output JSON path")
     parser.add_argument(
         "--repo-dir",
         type=Path,
-        default=REPO_CLONE_DIR,
+        default=None,
         help="Local clone path to verify ground-truth files still exist (ignored if missing)",
     )
     args = parser.parse_args()
 
-    repo_dir = args.repo_dir if args.repo_dir.exists() else None
+    paths = get_repo_paths(args.repo)
+    output_path = args.output or paths.eval_path
+    resolved_repo_dir = args.repo_dir or paths.repo_dir
+    repo_dir = resolved_repo_dir if resolved_repo_dir.exists() else None
     if repo_dir:
         print(f"Filtering ground-truth files against local repo snapshot: {repo_dir}")
     else:
         print(
-            f"[NOTE] Local repo clone not found at {args.repo_dir}; "
+            f"[NOTE] Local repo clone not found at {resolved_repo_dir}; "
             "skipping local file existence check."
         )
 
@@ -286,7 +290,7 @@ def main() -> None:
             max_pages=args.max_pages,
             min_files=args.min_files,
             max_files=args.max_files,
-            output_path=args.output,
+            output_path=output_path,
             repo_dir=repo_dir,
         )
     except requests.RequestException as exc:
