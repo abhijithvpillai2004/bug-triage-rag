@@ -65,17 +65,17 @@ Evaluated using Groq `openai/gpt-oss-120b` with 95% Wilson score confidence inte
 | Zero-shot LLM (No RAG) | 45 | **77.8%** [63.7–87.5] | **86.7%** | **76.3%** | 91.5% | 0.0% | 0.0% | 1,202 | 3,469 |
 | **AST-RAG (`ast_dense`, top-5)** | 45 | 75.6% [61.3–85.8] | 77.8% | 64.4% | **100.0%** | **92.2%** | **74.8%** | 3,246 | 14,280 |
 
-### `tox-dev/tox` (partial RAG sample — Groq free-tier 100 RPD cap)
+### `tox-dev/tox` (partial RAG sample — Groq free-tier 200k TPD cap)
 
 | Pipeline | `n` | `Hit@1` (95% CI) | `Hit@3` | `Recall@3` | Real File % | Verified Quote % | Line-Match % (±5) | Avg Tokens | Avg Latency (ms) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Zero-shot LLM (No RAG) | 30 | 83.3% [66.4–92.7] | 90.0% | 76.7% | 86.7% | 0.0% | 0.0% | 1,678 | 6,234 |
-| **AST-RAG (`ast_hybrid`, top-5)** | 12 | 83.3% [55.2–95.3] | 83.3% | 72.2% | **100.0%** | **91.7%** | **86.1%** | 3,595 | 15,354 |
+| **AST-RAG (`ast_hybrid`, top-5)** | 20 | 80.0% [58.4–91.9] | 80.0% | 67.5% | **100.0%** | **92.5%** | **76.7%** | 3,706 | 16,137 |
 
 **Key findings & data audit:**
 - **Sample-size lesson:** An initial `n = 15` Flask run showed AST-RAG ahead on `Hit@1` (`86.7%` vs `73.3%`), but expanding to **`n = 45`** yielded overlapping 95% CIs (`[61.3–85.8]` vs `[63.7–87.5]`) — small, famous repos like Flask are well-memorized by frontier LLMs.
 - **Filename-leakage audit:** Checking whether ground-truth filenames appear inside `issue_title + issue_body` showed **14/60 (`23.3%`)** on `flask` vs. **53/60 (`88.3%`)** on `tox` (mostly stack traces), explaining Zero-shot's high file-level hit rate on `tox` without reading code.
-- **Groundedness advantage:** Across both repos, Zero-shot hallucinated non-existent paths (`8.5%` on `flask`, `13.3%` on `tox`) and produced **0%** verifiable citations. AST-RAG reached **100.0%** real repository files, **91.7–92.2%** verbatim-verified quotes, and **74.8–86.1%** line matches within ±5 lines.
+- **Groundedness advantage:** Across both repos, Zero-shot hallucinated non-existent paths (`8.5%` on `flask`, `13.3%` on `tox`) and produced **0%** verifiable citations. AST-RAG reached **100.0%** real repository files, **92.2–92.5%** verbatim-verified quotes, and **74.8–76.7%** line matches within ±5 lines.
 - **Cost/latency trade-off:** Grounding increases total tokens ~2.1–2.7×. Reported latencies include free-tier Groq TPM pacing on consecutive reasoning calls; cached responses return instantly.
 
 ## Failure-Case Analysis & Limitations
