@@ -22,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import DATA_DIR, EVAL_DATASET_PATH, REPO_CLONE_DIR, TARGET_REPO
+from src.config import get_repo_paths, list_configured_repos
 from src.eval_triage import score_prediction, verify_citations
 from src.retrieval import CodeRetriever
 from src.triage import generate_triage, resolve_provider_and_model
@@ -34,8 +34,8 @@ st.set_page_config(
 )
 
 MODE_OPTIONS = {
-    "AST + Dense (FAISS) — Fastest & Best Hit@1": "ast_dense",
     "AST + Hybrid (BM25 + FAISS + RRF)": "ast_hybrid",
+    "AST + Dense (FAISS) — Fastest": "ast_dense",
     "Fixed-size + Dense (FAISS) — Baseline": "fixed_dense",
     "AST + Sparse (BM25)": "ast_bm25",
     "AST + Hybrid + Cross-Encoder Rerank": "ast_hybrid_rerank",
@@ -43,8 +43,8 @@ MODE_OPTIONS = {
 
 
 @st.cache_resource(show_spinner="Loading local embedding model & indexes...")
-def load_retriever() -> CodeRetriever:
-    return CodeRetriever()
+def load_retriever(repo_slug: str) -> CodeRetriever:
+    return CodeRetriever(index_root=get_repo_paths(repo_slug).index_dir)
 
 
 def load_json(path: Path) -> Any:
@@ -63,6 +63,8 @@ def run_triage_via_api(api_url: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_triage_local(payload: dict[str, Any]) -> dict[str, Any]:
+    repo_slug = payload["repo"]
+    paths = get_repo_paths(repo_slug)
     query = payload["query"]
     mode = payload["mode"]
     top_k = payload["top_k"]
@@ -75,17 +77,18 @@ def run_triage_local(payload: dict[str, Any]) -> dict[str, Any]:
     if use_rag:
         import time
 
-        retriever = load_retriever()
+        retriever = load_retriever(repo_slug)
         t0 = time.perf_counter()
         chunks = retriever.retrieve(query=query, mode=mode, top_k=top_k)
         retrieval_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
-    res = generate_triage(query=query, chunks=chunks, use_rag=use_rag)
+    res = generate_triage(query=query, chunks=chunks, use_rag=use_rag, repo_slug=repo_slug)
     report = res["report"]
-    audit = verify_citations(report, repo_root=REPO_CLONE_DIR) if REPO_CLONE_DIR.exists() else None
+    audit = verify_citations(report, repo_root=paths.repo_dir) if paths.repo_dir.exists() else None
     pred_score = score_prediction(report.get("suspected_files", []), gt_files) if gt_files else None
 
     return {
+        "repo": repo_slug,
         "issue_number": issue_num,
         "mode": mode,
         "use_rag": use_rag,
@@ -105,18 +108,23 @@ def run_triage_local(payload: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     provider, model = resolve_provider_and_model()
-    issues = load_json(EVAL_DATASET_PATH) or []
+    available_repos = list_configured_repos()
 
     st.title("🔍 Codebase-Aware Bug & PR Triage Engine")
-    st.caption(
-        f"Indexed repo: `{TARGET_REPO}` · Active LLM: `{provider} / {model}` · "
-        "AST chunking + FAISS/BM25 + Deterministic Citation Verification"
-    )
 
     # Sidebar controls
     with st.sidebar:
         st.header("Settings")
-        mode_label = st.selectbox("Retrieval Strategy", list(MODE_OPTIONS.keys()), index=0)
+        selected_repo = st.selectbox(
+            "Target Repository",
+            available_repos,
+            index=available_repos.index("tox-dev/tox") if "tox-dev/tox" in available_repos else 0,
+        )
+        paths = get_repo_paths(selected_repo)
+        issues = load_json(paths.eval_path) or []
+
+        default_mode_idx = 0 if selected_repo == "tox-dev/tox" else 1
+        mode_label = st.selectbox("Retrieval Strategy", list(MODE_OPTIONS.keys()), index=default_mode_idx)
         mode = MODE_OPTIONS[mode_label]
         top_k = st.slider("Top-K Code Snippets", min_value=3, max_value=8, value=5)
         use_rag = st.toggle("Enable AST-RAG Context", value=True, help="Turn off to compare against Zero-shot LLM")
@@ -139,6 +147,11 @@ def main() -> None:
         st.divider()
         st.markdown("**Local-first & Free:**\n- Embeddings: `bge-small-en-v1.5` (CPU)\n- Search: `FAISS` + `BM25`\n- Cache: `data/llm_cache.json`")
 
+    st.caption(
+        f"Active repo: `{selected_repo}` · LLM: `{provider} / {model}` · "
+        "AST chunking + FAISS/BM25 + Deterministic Citation Verification"
+    )
+
     tab_workbench, tab_benchmarks, tab_about = st.tabs(
         ["🛠️ Bug Triage Workbench", "📊 Benchmarks & Ablations", "📖 How It Works"]
     )
@@ -147,14 +160,14 @@ def main() -> None:
     with tab_workbench:
         source_choice = st.radio(
             "Bug Report Input",
-            ["Pick a Real Flask GitHub Issue", "Paste Custom Bug Report"],
+            [f"Pick a Real `{selected_repo}` GitHub Issue", "Paste Custom Bug Report"],
             horizontal=True,
         )
 
         selected_issue: dict[str, Any] | None = None
         query_text = ""
 
-        if source_choice == "Pick a Real Flask GitHub Issue" and issues:
+        if source_choice.startswith("Pick a Real") and issues:
             # Prefer showing cached/benchmarked issues at the top
             labels = {
                 f"#{i['issue_number']} — {i['issue_title'][:75]}": i
@@ -179,6 +192,7 @@ def main() -> None:
 
         if st.button("🚀 Analyze Bug Report", type="primary", disabled=not query_text.strip()):
             payload = {
+                "repo": selected_repo,
                 "query": query_text,
                 "issue_number": selected_issue["issue_number"] if selected_issue else None,
                 "mode": mode,
@@ -235,7 +249,7 @@ def main() -> None:
                 st.subheader("Suspected Files")
                 for rank, fp in enumerate(report.get("suspected_files", []), start=1):
                     is_gt = fp in gt_files
-                    exists = (REPO_CLONE_DIR / fp).is_file() if REPO_CLONE_DIR.exists() else True
+                    exists = (paths.repo_dir / fp).is_file() if paths.repo_dir.exists() else True
                     tag = " · 🎯 real fix PR" if is_gt else (" · ⚠️ file not found" if not exists else "")
                     st.markdown(f"{rank}. `{fp}`{tag}")
 
@@ -268,77 +282,64 @@ def main() -> None:
 
     # ---------------- TAB 2: BENCHMARKS ----------------
     with tab_benchmarks:
-        st.subheader("1. Retrieval Ablation (60 Real `pallets/flask` Bug Issues)")
-        ret_data = load_json(DATA_DIR / "retrieval_eval.json")
-        if ret_data and ret_data.get("summary"):
-            df_ret = pd.DataFrame(ret_data["summary"])
-            st.dataframe(
-                df_ret[["label", "hit1", "hit5", "recall5", "mrr", "avg_latency_ms"]].rename(
-                    columns={
-                        "label": "Strategy",
-                        "hit1": "Hit@1 (%)",
-                        "hit5": "Hit@5 (%)",
-                        "recall5": "Recall@5 (%)",
-                        "mrr": "MRR",
-                        "avg_latency_ms": "Avg Latency (ms)",
-                    }
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-            chart_ret = df_ret.set_index("label")[["hit1", "hit5", "recall5"]]
-            st.bar_chart(chart_ret)
-            st.caption(
-                "Key insight: AST-aware chunking improved Hit@1 from 56.7% → 63.3% (1.4 ms), "
-                "while a web-search cross-encoder degraded code retrieval (-11.6 pts Hit@1) and added 3.6s CPU latency."
-            )
-        else:
-            st.info("Run `python -m src.eval_retrieval` to generate retrieval benchmark results.")
+        for repo_slug in available_repos:
+            rp = get_repo_paths(repo_slug)
+            st.header(f"Repository: `{repo_slug}`")
 
-        st.divider()
-        st.subheader("2. End-to-End GenAI & Citation Audit (15 Real Issues)")
-        tri_data = load_json(DATA_DIR / "triage_eval.json")
-        if tri_data and tri_data.get("summary"):
-            df_tri = pd.DataFrame(tri_data["summary"])
-            st.dataframe(
-                df_tri[
-                    [
-                        "label",
-                        "hit1",
-                        "hit3",
-                        "recall3",
-                        "file_exists_pct",
-                        "quote_grounded_pct",
-                        "line_grounded_pct",
-                        "avg_tokens",
-                        "avg_latency_ms",
+            ret_data = load_json(rp.retrieval_eval_path)
+            st.subheader(f"Retrieval Ablation (60 Real Issues — `{repo_slug}`)")
+            if ret_data and ret_data.get("summary"):
+                df_ret = pd.DataFrame(ret_data["summary"])
+                st.dataframe(
+                    df_ret[["label", "hit1", "hit5", "recall5", "mrr", "avg_latency_ms"]].rename(
+                        columns={
+                            "label": "Strategy",
+                            "hit1": "Hit@1 (%)",
+                            "hit5": "Hit@5 (%)",
+                            "recall5": "Recall@5 (%)",
+                            "mrr": "MRR",
+                            "avg_latency_ms": "Avg Latency (ms)",
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.bar_chart(df_ret.set_index("label")[["hit1", "hit5", "recall5"]])
+            else:
+                st.info(f"Run `python -m src.eval_retrieval --repo {repo_slug}` to generate retrieval results.")
+
+            tri_data = load_json(rp.triage_eval_path)
+            st.subheader(f"End-to-End GenAI & Citation Audit (`{repo_slug}`)")
+            if tri_data and tri_data.get("summary"):
+                df_tri = pd.DataFrame(tri_data["summary"])
+                cols = [c for c in ["label", "n_issues", "hit1", "hit3", "recall3", "file_exists_pct", "quote_grounded_pct", "line_grounded_pct", "avg_tokens", "avg_latency_ms"] if c in df_tri.columns]
+                st.dataframe(
+                    df_tri[cols].rename(
+                        columns={
+                            "label": "Pipeline",
+                            "n_issues": "n",
+                            "hit1": "Hit@1 (%)",
+                            "hit3": "Hit@3 (%)",
+                            "recall3": "Recall@3 (%)",
+                            "file_exists_pct": "Real File (%)",
+                            "quote_grounded_pct": "Verified Quote (%)",
+                            "line_grounded_pct": "Line Match ±5 (%)",
+                            "avg_tokens": "Avg Tokens",
+                            "avg_latency_ms": "Avg Latency (ms)",
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.bar_chart(
+                    df_tri.set_index("label")[
+                        ["hit1", "file_exists_pct", "quote_grounded_pct", "line_grounded_pct"]
                     ]
-                ].rename(
-                    columns={
-                        "label": "Pipeline",
-                        "hit1": "Hit@1 (%)",
-                        "hit3": "Hit@3 (%)",
-                        "recall3": "Recall@3 (%)",
-                        "file_exists_pct": "Real File (%)",
-                        "quote_grounded_pct": "Verified Quote (%)",
-                        "line_grounded_pct": "Line Match ±5 (%)",
-                        "avg_tokens": "Avg Tokens",
-                        "avg_latency_ms": "Avg Latency (ms)",
-                    }
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-            chart_tri = df_tri.set_index("label")[
-                ["hit1", "file_exists_pct", "quote_grounded_pct", "line_grounded_pct"]
-            ]
-            st.bar_chart(chart_tri)
-            st.caption(
-                "Zero-shot LLM hallucinated 8.9% non-existent file paths and emitted 0 verbatim citations. "
-                "AST-RAG reached 100.0% real repo files, 86.7% Hit@1, and 86.7% verified verbatim quotes."
-            )
-        else:
-            st.info("Run `python -m src.eval_triage --limit 15` to generate end-to-end LLM benchmark results.")
+                )
+            else:
+                st.info(f"Run `python -m src.eval_triage --repo {repo_slug} --limit 30` to generate triage results.")
+
+            st.divider()
 
     # ---------------- TAB 3: ABOUT ----------------
     with tab_about:

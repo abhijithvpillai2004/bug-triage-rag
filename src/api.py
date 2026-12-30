@@ -22,11 +22,10 @@ from pydantic import BaseModel, Field
 
 from src.config import (
     DATA_DIR,
-    EVAL_DATASET_PATH,
-    INDEX_DIR,
     LLM_CACHE_PATH,
-    REPO_CLONE_DIR,
     TARGET_REPO,
+    get_repo_paths,
+    list_configured_repos,
 )
 from src.eval_triage import score_prediction, verify_citations
 from src.retrieval import CodeRetriever
@@ -42,18 +41,19 @@ RetrievalMode = Literal[
 
 app = FastAPI(
     title="Bug Triage RAG API",
-    description="Codebase-aware bug & PR triage powered by AST chunking, FAISS/BM25, and Groq/Gemini.",
-    version="0.1.0",
+    description="Multi-repo codebase-aware bug & PR triage powered by AST chunking, FAISS/BM25, and Groq/Gemini.",
+    version="0.2.0",
 )
 
 
 class TriageRequest(BaseModel):
+    repo: str = Field(default=TARGET_REPO, description="Indexed GitHub repo slug (e.g. pallets/flask, tox-dev/tox)")
     query: str = Field(default="", description="Bug report title and description")
     issue_number: int | None = Field(
         default=None,
         description="Optional issue number from eval_issues.json (auto-fills query and enables GT scoring)",
     )
-    mode: RetrievalMode = Field(default="ast_dense", description="Retrieval strategy")
+    mode: RetrievalMode = Field(default="ast_hybrid", description="Retrieval strategy")
     top_k: int = Field(default=5, ge=1, le=10, description="Number of code chunks to retrieve")
     use_rag: bool = Field(default=True, description="Disable to compare against Zero-shot LLM")
     provider: Literal["groq", "gemini"] | None = Field(default=None)
@@ -61,6 +61,7 @@ class TriageRequest(BaseModel):
 
 
 class TriageResponse(BaseModel):
+    repo: str
     issue_number: int | None
     mode: str
     use_rag: bool
@@ -77,9 +78,10 @@ class TriageResponse(BaseModel):
     prediction_score: dict[str, float] | None = None
 
 
-@lru_cache(maxsize=1)
-def get_retriever() -> CodeRetriever:
-    return CodeRetriever(index_root=INDEX_DIR)
+@lru_cache(maxsize=4)
+def get_retriever(repo_slug: str = TARGET_REPO) -> CodeRetriever:
+    paths = get_repo_paths(repo_slug)
+    return CodeRetriever(index_root=paths.index_dir)
 
 
 def _read_json_if_exists(path) -> Any:
@@ -91,8 +93,8 @@ def _read_json_if_exists(path) -> Any:
         return None
 
 
-def _load_eval_issues() -> list[dict[str, Any]]:
-    data = _read_json_if_exists(EVAL_DATASET_PATH)
+def _load_eval_issues(repo_slug: str = TARGET_REPO) -> list[dict[str, Any]]:
+    data = _read_json_if_exists(get_repo_paths(repo_slug).eval_path)
     return data if isinstance(data, list) else []
 
 
@@ -100,24 +102,29 @@ def _load_eval_issues() -> list[dict[str, Any]]:
 def health() -> dict[str, Any]:
     provider, model = resolve_provider_and_model()
     cache = _read_json_if_exists(LLM_CACHE_PATH)
-    issues = _load_eval_issues()
+    repos = list_configured_repos()
+    repo_status = {}
+    for slug in repos:
+        p = get_repo_paths(slug)
+        repo_status[slug] = {
+            "fixed_index": (p.index_dir / "fixed" / "faiss.index").exists(),
+            "ast_index": (p.index_dir / "ast" / "faiss.index").exists(),
+            "eval_issues": len(_load_eval_issues(slug)),
+        }
     return {
         "status": "ok",
+        "available_repos": repos,
         "target_repo": TARGET_REPO,
         "provider": provider,
         "model": model,
-        "indexes_ready": {
-            "fixed": (INDEX_DIR / "fixed" / "faiss.index").exists(),
-            "ast": (INDEX_DIR / "ast" / "faiss.index").exists(),
-        },
-        "eval_issues_count": len(issues),
+        "repos": repo_status,
         "cached_llm_responses": len(cache) if isinstance(cache, dict) else 0,
     }
 
 
 @app.get("/issues")
-def list_issues(limit: int = 60) -> list[dict[str, Any]]:
-    issues = _load_eval_issues()[: max(1, min(limit, 200))]
+def list_issues(repo: str = TARGET_REPO, limit: int = 60) -> list[dict[str, Any]]:
+    issues = _load_eval_issues(repo)[: max(1, min(limit, 200))]
     return [
         {
             "issue_number": i["issue_number"],
@@ -133,10 +140,12 @@ def list_issues(limit: int = 60) -> list[dict[str, Any]]:
 
 
 @app.get("/eval-summary")
-def eval_summary() -> dict[str, Any]:
-    retrieval_eval = _read_json_if_exists(DATA_DIR / "retrieval_eval.json")
-    triage_eval = _read_json_if_exists(DATA_DIR / "triage_eval.json")
+def eval_summary(repo: str = TARGET_REPO) -> dict[str, Any]:
+    paths = get_repo_paths(repo)
+    retrieval_eval = _read_json_if_exists(paths.retrieval_eval_path)
+    triage_eval = _read_json_if_exists(paths.triage_eval_path)
     return {
+        "repo": repo,
         "retrieval": retrieval_eval.get("summary", []) if isinstance(retrieval_eval, dict) else [],
         "triage": triage_eval.get("summary", []) if isinstance(triage_eval, dict) else [],
     }
@@ -144,16 +153,17 @@ def eval_summary() -> dict[str, Any]:
 
 @app.post("/triage", response_model=TriageResponse)
 def triage_bug(req: TriageRequest) -> TriageResponse:
+    paths = get_repo_paths(req.repo)
     query = req.query.strip()
     gt_files: list[str] | None = None
 
     if req.issue_number is not None:
-        issues = _load_eval_issues()
+        issues = _load_eval_issues(req.repo)
         match = next((i for i in issues if i["issue_number"] == req.issue_number), None)
         if match is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"Issue #{req.issue_number} not found in eval_issues.json",
+                detail=f"Issue #{req.issue_number} not found for {req.repo}",
             )
         if not query:
             query = f"{match['issue_title']}\n\n{match['issue_body']}"
@@ -170,7 +180,7 @@ def triage_bug(req: TriageRequest) -> TriageResponse:
     if req.use_rag:
         try:
             t0 = time.perf_counter()
-            chunks = get_retriever().retrieve(query=query, mode=req.mode, top_k=req.top_k)
+            chunks = get_retriever(req.repo).retrieve(query=query, mode=req.mode, top_k=req.top_k)
             retrieval_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -181,6 +191,7 @@ def triage_bug(req: TriageRequest) -> TriageResponse:
             chunks=chunks,
             use_rag=req.use_rag,
             provider=req.provider,
+            repo_slug=req.repo,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -189,14 +200,15 @@ def triage_bug(req: TriageRequest) -> TriageResponse:
 
     report = llm_res["report"]
     citation_audit = None
-    if req.verify and REPO_CLONE_DIR.exists():
-        citation_audit = verify_citations(report, repo_root=REPO_CLONE_DIR)
+    if req.verify and paths.repo_dir.exists():
+        citation_audit = verify_citations(report, repo_root=paths.repo_dir)
 
     pred_score = None
     if gt_files is not None:
         pred_score = score_prediction(report.get("suspected_files", []), gt_files)
 
     return TriageResponse(
+        repo=req.repo,
         issue_number=req.issue_number,
         mode=req.mode,
         use_rag=req.use_rag,
