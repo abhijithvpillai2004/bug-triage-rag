@@ -48,6 +48,8 @@ class RepoPaths:
 
 def get_repo_paths(repo_slug: str = TARGET_REPO) -> RepoPaths:
     """Resolve data/index/eval paths for any GitHub repo slug (keeps legacy paths for flask)."""
+    import json
+
     name = repo_slug.split("/")[-1]
     repo_dir = DATA_DIR / "repos" / name
     if name == "flask":
@@ -64,6 +66,14 @@ def get_repo_paths(repo_slug: str = TARGET_REPO) -> RepoPaths:
             triage_eval_path=DATA_DIR / "triage_eval.json",
         )
     proj_dir = DATA_DIR / "projects" / name
+    meta_path = proj_dir / "repo_meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("repo_dir"):
+                repo_dir = Path(meta["repo_dir"])
+        except json.JSONDecodeError:
+            pass
     return RepoPaths(
         repo_slug=repo_slug,
         repo_name=name,
@@ -79,13 +89,29 @@ def get_repo_paths(repo_slug: str = TARGET_REPO) -> RepoPaths:
 
 
 def list_configured_repos() -> list[str]:
-    """Return all repo slugs that have a cloned repository + eval dataset on disk."""
-    candidates = ["pallets/flask", "tox-dev/tox"]
+    """Return all indexed repos (built-in Flask + any indexed folder under data/projects/)."""
+    import json
+
     found: list[str] = []
-    for slug in candidates:
-        p = get_repo_paths(slug)
-        if p.repo_dir.exists() and p.index_dir.exists():
-            found.append(slug)
+    if (DATA_DIR / "repos" / "flask").exists() and INDEX_DIR.exists():
+        found.append("pallets/flask")
+
+    projects_root = DATA_DIR / "projects"
+    if projects_root.exists():
+        for proj_dir in sorted(projects_root.iterdir()):
+            if not proj_dir.is_dir() or not (proj_dir / "indexes").exists():
+                continue
+            slug = f"tox-dev/{proj_dir.name}" if proj_dir.name == "tox" else proj_dir.name
+            meta_path = proj_dir / "repo_meta.json"
+            if meta_path.exists():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    slug = meta.get("repo_slug") or slug
+                except json.JSONDecodeError:
+                    pass
+            if slug not in found:
+                found.append(slug)
+
     return found or [TARGET_REPO]
 
 # Retrieval & embedding defaults (free local CPU models)

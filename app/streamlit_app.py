@@ -158,9 +158,14 @@ def main() -> None:
 
     # ---------------- TAB 1: WORKBENCH ----------------
     with tab_workbench:
+        input_options = (
+            [f"Pick a Real `{selected_repo}` GitHub Issue", "Paste Custom Bug Report"]
+            if issues
+            else ["Paste Custom Bug Report"]
+        )
         source_choice = st.radio(
             "Bug Report Input",
-            [f"Pick a Real `{selected_repo}` GitHub Issue", "Paste Custom Bug Report"],
+            input_options,
             horizontal=True,
         )
 

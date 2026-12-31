@@ -281,12 +281,26 @@ def main() -> None:
     args = parser.parse_args()
 
     paths = get_repo_paths(args.repo)
-    build_chunks(
-        args.repo_dir or paths.repo_dir,
-        args.subdir,
-        args.out_fixed or paths.chunks_fixed_path,
-        args.out_ast or paths.chunks_ast_path,
-    )
+    resolved_repo_dir = args.repo_dir or paths.repo_dir
+    out_fixed = args.out_fixed or paths.chunks_fixed_path
+    out_ast = args.out_ast or paths.chunks_ast_path
+    build_chunks(resolved_repo_dir, args.subdir, out_fixed, out_ast)
+
+    # Record external local repo path so citation auditing & Streamlit auto-discover it
+    if args.repo_dir is not None and paths.repo_name != "flask":
+        meta_path = paths.data_dir / "repo_meta.json"
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
+        meta_path.write_text(
+            json.dumps(
+                {
+                    "repo_slug": args.repo,
+                    "repo_dir": str(resolved_repo_dir.resolve()),
+                    "subdir": args.subdir,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
 
 if __name__ == "__main__":
