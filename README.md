@@ -153,15 +153,23 @@ uvicorn src.api:app --reload --port 8000
 streamlit run app/streamlit_app.py
 ```
 
-### Index Any Local Python Repository
+### Index Any Python Repository (Local or GitHub)
 
-To triage bugs against your own codebase (no GitHub PR collection or copying required):
+To triage bugs against your own codebase (no GitHub PR collection or manual copying required):
 
 ```powershell
+# Local folder already on disk
 python -m src.chunking --repo my-app --repo-dir /path/to/my-app --subdir src
 python -m src.indexing --repo my-app
+
+# Or any public GitHub repo (shallow clone)
+git clone --depth 1 https://github.com/OWNER/REPO.git data/repos/REPO
+python -m src.chunking --repo OWNER/REPO --subdir src
+python -m src.indexing --repo OWNER/REPO
 ```
 
-Refresh the Streamlit app (or query `/health` on FastAPI) and `my-app` will automatically appear in the repository selector. All generated chunks, indexes, and the local path pointer (`repo_meta.json`) stay under `data/projects/my-app/` (gitignored). Citation verification reads directly from the original folder on disk; `Hit@1` / `Hit@3` scoring is shown only when a ground-truth `eval_issues.json` exists.
+*(Change `--subdir .` if your `.py` files sit at the repo root instead of `src/`.)*
+
+Refresh the Streamlit app (or query `/health` on FastAPI) and the repo will automatically appear in the repository selector. All generated chunks, indexes, and any local path pointer (`repo_meta.json`) stay under `data/projects/<name>/` (gitignored). Citation verification reads directly from the source folder on disk; `Hit@1` / `Hit@3` scoring is shown only when a ground-truth `eval_issues.json` exists.
 
 *Note:* Hugging Face, Sentence-Transformers, and PyTorch caches default to `data/cache/` inside the repository directory (ignored by git).
