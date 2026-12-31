@@ -153,4 +153,15 @@ uvicorn src.api:app --reload --port 8000
 streamlit run app/streamlit_app.py
 ```
 
+### Index Any Local Python Repository
+
+To triage bugs against your own codebase (no GitHub PR collection or copying required):
+
+```powershell
+python -m src.chunking --repo my-app --repo-dir /path/to/my-app --subdir src
+python -m src.indexing --repo my-app
+```
+
+Refresh the Streamlit app (or query `/health` on FastAPI) and `my-app` will automatically appear in the repository selector. All generated chunks, indexes, and the local path pointer (`repo_meta.json`) stay under `data/projects/my-app/` (gitignored). Citation verification reads directly from the original folder on disk; `Hit@1` / `Hit@3` scoring is shown only when a ground-truth `eval_issues.json` exists.
+
 *Note:* Hugging Face, Sentence-Transformers, and PyTorch caches default to `data/cache/` inside the repository directory (ignored by git).
