@@ -4,6 +4,12 @@ A multi-repo, codebase-aware bug triage engine that retrieves the most likely af
 
 Evaluated quantitatively against **120 real closed GitHub bug issues** linked to their merged fix PRs across two repositories: **`pallets/flask`** (24 source files) and **`tox-dev/tox`** (132 source files).
 
+<p align="center">
+  <img src="docs/workbench.png" alt="Bug Triage RAG Workbench" width="80%" />
+  <br />
+  <em>Workbench — real <code>pallets/flask</code> issue (#5815) localized at <code>Hit@1</code> with 3/3 verbatim-verified code citations.</em>
+</p>
+
 ## Highlights
 
 - **AST-aware code chunking** (functions, methods, class headers with line numbers) vs. fixed-size sliding window baseline.
@@ -28,6 +34,12 @@ flowchart LR
 ## Retrieval Evaluation
 
 60 closed bug issues per repository, each paired with its real merged fix PR (1–3 modified `.py` source files, excluding tests and docs). Zero LLM calls required.
+
+<p align="center">
+  <img src="docs/benchmarks.png" alt="Retrieval Ablation and Citation Audit Benchmarks" width="80%" />
+  <br />
+  <em>Benchmarks tab — side-by-side retrieval ablation (60 issues) and Zero-shot vs. AST-RAG citation audit.</em>
+</p>
 
 ### `pallets/flask` (24 source `.py` files · 359 fixed / 408 AST chunks)
 
